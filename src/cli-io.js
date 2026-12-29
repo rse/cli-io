@@ -31,7 +31,6 @@ import nodeURL     from "node:url"
 import * as jsYAML from "js-yaml"
 import stripAnsi   from "strip-ansi"
 import got         from "got"
-import * as webdav from "webdav"
 import * as chalk  from "chalk"
 import dayjs       from "dayjs"
 
@@ -166,17 +165,17 @@ export default class CLIio {
         }
         else if (/^https?:\/\/.+/.test(url)) {
             /*  write data to URL with HTTP/WebDAV  */
-            const clientOptions = {}
-            const urlParsed = new URL(url)
-            if (urlParsed.username || urlParsed.password) {
-                clientOptions.username = decodeURIComponent(urlParsed.username)
-                clientOptions.password = decodeURIComponent(urlParsed.password)
-            }
-            const baseurl = urlParsed.origin
-            const pathname = decodeURIComponent(urlParsed.pathname)
-            const client = webdav.createClient(baseurl, clientOptions)
             const content = typeof data === "string" ? Buffer.from(data, options.encoding) : data
-            await client.putFileContents(pathname, content, { overwrite: true })
+            await got.put(url, {
+                headers: {
+                    "User-Agent":   `${my.name}/${my.version}`,
+                    "Content-Type": "application/octet-stream"
+                },
+
+                /*  let missing data be rejected instead of truncating the remote file  */
+                body:  content ?? null,
+                retry: { limit: 0 }
+            })
         }
         else {
             /*  write output data to file  */
