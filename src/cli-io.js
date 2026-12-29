@@ -23,25 +23,58 @@
 */
 
 /*  built-in requirements  */
-const path       = require("path")
-const fs         = require("fs")
+import path        from "node:path"
+import fs          from "node:fs"
+import nodeURL     from "node:url"
 
 /*  external requirements  */
-const jsYAML     = require("js-yaml")
-const stripAnsi  = require("strip-ansi")
-const got        = require("got")
-const webdav     = require("webdav")
-const chalk      = require("chalk")
-const dayjs      = require("dayjs")
+import * as jsYAML from "js-yaml"
+import stripAnsi   from "strip-ansi"
+import got         from "got"
+import * as webdav from "webdav"
+import * as chalk  from "chalk"
+import dayjs       from "dayjs"
 
 /*  internal requirements  */
-const my         = require("./package.json")
+import * as my     from "../package.json"
+
+/*  share a single error listener between all pending writes of a stream  */
+const pendingWrites = new WeakMap()
+const onError       = () => {}
+
+/*  write data to a standard stream and report errors via the promise only  */
+const writeStream = (stream, data, encoding) => new Promise((resolve, reject) => {
+    stream.write(data, encoding, (err) => {
+        /*  the "error" event is emitted after this callback only  */
+        setImmediate(() => {
+            const remaining = pendingWrites.get(stream) - 1
+            pendingWrites.set(stream, remaining)
+            if (remaining === 0)
+                stream.off("error", onError)
+            if (err) reject(err)
+            else     resolve()
+        })
+    })
+    const pending = pendingWrites.get(stream) ?? 0
+    if (pending === 0)
+        stream.on("error", onError)
+    pendingWrites.set(stream, pending + 1)
+})
+
+/*  determine filesystem path from a "file:" URL or a plain path  */
+const toFilePath = (url) => url.startsWith("file:///") ?
+    nodeURL.fileURLToPath(url) :
+    url.replace(/^file:(?:\/\/)?/, "")
 
 /*  the API class  */
-class CLIio {
+export default class CLIio {
+    /*  create API instance  */
     constructor (options = {}) {
-        let program = path.basename(process.argv[1])
+        /*  determine program name  */
+        let program = path.basename(process.argv[1] ?? process.execPath)
         program = program.replace(/\.[a-zA-Z]+$/, "")
+
+        /*  provide option defaults  */
         this.options = {
             encoding:  "utf8",
             logLevel:  "info",
@@ -49,6 +82,8 @@ class CLIio {
             logPrefix: program,
             ...options
         }
+
+        /*  define log levels  */
         this.logLevels = {
             none:    { level: 0 },
             error:   { level: 1, tag: "ERROR",   color: "red" },
@@ -74,25 +109,22 @@ class CLIio {
             const chunks = []
             for await (const chunk of process.stdin)
                 chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-            const buffer = Buffer.concat(chunks)
-            data = options.encoding === "buffer" ? buffer : buffer.toString(options.encoding || "utf8")
+            data = Buffer.concat(chunks)
         }
-        else if (url.match(/^https?:\/\/.+/)) {
+        else if (/^https?:\/\/.+/.test(url)) {
             /*  read data from URL with HTTP  */
-            data = await got({
-                url,
-                encoding: options.encoding,
-                headers:  { "User-Agent": options.agent }
-            })
+            data = Buffer.from(await got(url, {
+                headers: { "User-Agent": options.agent }
+            }).buffer())
         }
         else {
             /*  read data from file  */
-            url = url.replace(/^file:(?:\/\/)?/, "")
-            data = await fs.promises.readFile(url, {
-                encoding: options.encoding
-            })
+            data = await fs.promises.readFile(toFilePath(url))
         }
-        return data
+
+        /*  decode data, unless raw data is requested  */
+        const raw = options.encoding === null || options.encoding === "buffer"
+        return raw ? data : data.toString(options.encoding)
     }
 
     /*  write CLI output  */
@@ -119,40 +151,36 @@ class CLIio {
                 throw new Error(`invalid output format "${options.format}"`)
         }
 
-        /*  optionally ensure a trailing newline  */
-        if (options.trailingNewline && !data.match(/\n$/))
+        /*  optionally ensure a trailing newline (textual data only)  */
+        if (options.trailingNewline && typeof data === "string" && !stripAnsi(data).endsWith("\n"))
             data += "\n"
 
-        /*  optionally remove all colors  */
-        if (!options.dump && options.noColor)
+        /*  optionally remove all colors (textual data only)  */
+        if (!options.dump && options.noColor && typeof data === "string")
             data = stripAnsi(data)
 
+        /*  write output data  */
         if (url === "-" || url === "stdout:") {
             /*  write output data to stdout  */
-            await new Promise((resolve, reject) => {
-                process.stdout.write(data, options.encoding, (err) => {
-                    if (err) reject(err)
-                    else     resolve()
-                })
-            })
+            await writeStream(process.stdout, data, options.encoding)
         }
-        else if (url.match(/^https?:\/\/.+/)) {
+        else if (/^https?:\/\/.+/.test(url)) {
             /*  write data to URL with HTTP/WebDAV  */
-            const options = {}
+            const clientOptions = {}
             const urlParsed = new URL(url)
-            if (urlParsed.username)
-                options.username = urlParsed.username
-            if (urlParsed.password)
-                options.password = urlParsed.password
-            const baseurl = `${urlParsed.protocol}://${urlParsed.hostname}:${urlParsed.port}`
-            const pathname = urlParsed.pathname
-            const client = webdav.createClient(baseurl, options)
-            await client.putFileContents(pathname, data, { overwrite: true })
+            if (urlParsed.username || urlParsed.password) {
+                clientOptions.username = decodeURIComponent(urlParsed.username)
+                clientOptions.password = decodeURIComponent(urlParsed.password)
+            }
+            const baseurl = urlParsed.origin
+            const pathname = decodeURIComponent(urlParsed.pathname)
+            const client = webdav.createClient(baseurl, clientOptions)
+            const content = typeof data === "string" ? Buffer.from(data, options.encoding) : data
+            await client.putFileContents(pathname, content, { overwrite: true })
         }
         else {
             /*  write output data to file  */
-            url = url.replace(/^file:(?:\/\/)?/, "")
-            await fs.promises.writeFile(url, data, {
+            await fs.promises.writeFile(toFilePath(url), data, {
                 encoding: options.encoding,
                 mode:     options.mode,
                 flag:     options.flag
@@ -165,20 +193,21 @@ class CLIio {
         /*  check target level  */
         const levelThis = this.logLevels[level]
         if (levelThis === undefined)
-            throw new Error("invalid log level")
+            throw new Error(`invalid log level "${level}"`)
 
         /*  check maximum level  */
         const levelMax = this.logLevels[this.options.logLevel]
+        if (levelMax === undefined)
+            throw new Error(`invalid maximum log level "${this.options.logLevel}"`)
         if (levelThis.level > levelMax.level)
             return
 
         /*  prefix the message with current level tag  */
-        let tag = ""
-        if (levelThis.tag)
-            tag = levelThis.tag
+        let tag = levelThis.tag ?? ""
         if (levelThis.color && process.stderr.isTTY)
-            tag = chalk[levelThis.color](tag)
-        msg = `${tag}: ${msg}`
+            tag = chalk.chalkStderr[levelThis.color](tag)
+        if (tag !== "")
+            msg = `${tag}: ${msg}`
 
         /*  prefix the message with current timestamp  */
         if (this.options.logTime) {
@@ -191,7 +220,7 @@ class CLIio {
             msg = `${this.options.logPrefix}: ${msg}`
 
         /*  ensure a trailing newline  */
-        if (!msg.match(/\n$/))
+        if (!stripAnsi(msg).endsWith("\n"))
             msg += "\n"
 
         /*  optionally remove all colors for redirected stderr  */
@@ -199,17 +228,10 @@ class CLIio {
             msg = stripAnsi(msg)
 
         /*  write log information  */
-        await new Promise((resolve) => {
-            process.stderr.write(msg, "utf8", () => {
-                /*  intentionally ignore write errors, as there is
-                    no way to deal with it in a reasonable way and
-                    it is not necessary at all, too  */
-                resolve()
-            })
+        await writeStream(process.stderr, msg, "utf8").catch(() => {
+            /*  intentionally ignore write errors, as there is
+                no reasonable way to deal with them  */
         })
     }
 }
-
-/*  export API class  */
-module.exports = CLIio
 

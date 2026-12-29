@@ -1,5 +1,5 @@
 
-const CLIio = require(".")
+import CLIio from "cli-io"
 
 ;(async () => {
     const cli = new CLIio()

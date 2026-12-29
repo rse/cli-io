@@ -31,9 +31,11 @@ bootstrap:
 	@if [ ! -d node_modules ]; then $(NPM) install; fi
 
 build: bootstrap
-	$(NPM) run prepublishOnly
+	$(NPM) start build
 
 clean: bootstrap
+	$(NPM) start clean
 
 distclean: bootstrap
+	$(NPM) start clean-dist
 

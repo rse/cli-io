@@ -24,12 +24,16 @@
 
 /*  the API class  */
 export default class CLIio {
+    /*  create API instance  */
     constructor(options?: {
         encoding?:            string,
-        logLevel?:            string,
+        logLevel?:            "none" | "error" | "warning" | "info" | "debug",
         logTime?:             boolean,
         logPrefix?:           string
     })
+
+    /*  read input from stdin, HTTP URL or file
+        (as a Buffer for encoding null or "buffer")  */
     input(
         url:                  string,
         options?: {
@@ -37,12 +41,14 @@ export default class CLIio {
             agent?:           string
         }
     ): Promise<any>
+
+    /*  write output to stdout, HTTP/WebDAV URL or file  */
     output(
         url:                  string,
         data:                 any,
         options?: {
             dump?:            boolean,
-            format?:          string,
+            format?:          "json" | "yaml",
             trailingNewline?: boolean,
             noColor?:         boolean,
             encoding?:        string,
@@ -50,8 +56,10 @@ export default class CLIio {
             flag?:            string
         }
     ): Promise<void>
+
+    /*  write log message to stderr  */
     log(
-        level:                string,
+        level:                "none" | "error" | "warning" | "info" | "debug",
         message:              string
     ): Promise<void>
 }

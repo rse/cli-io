@@ -36,9 +36,18 @@ $ npm install cli-io
 Usage
 -----
 
-```js
-const CLIio = require("cli-io")
+CLIio requires Node.js 22.12 or higher and is provided for both
+ECMAScript Modules (ESM) and CommonJS (CJS):
 
+```js
+/*  ESM  */
+import CLIio from "cli-io"
+
+/*  CJS  */
+const CLIio = require("cli-io")
+```
+
+```js
 const cli = new CLIio()
 
 cli.log("info", "sample")

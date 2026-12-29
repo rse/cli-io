@@ -22,31 +22,20 @@
 **  SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 
-import pluginJs      from "@eslint/js"
-import pluginStd     from "neostandard"
-import pluginN       from "eslint-plugin-n"
-import pluginImport  from "eslint-plugin-import"
-import pluginPromise from "eslint-plugin-promise"
-import globals       from "globals"
+import pluginJs  from "@eslint/js"
+import pluginStd from "neostandard"
+import globals   from "globals"
 
 export default [
     pluginJs.configs.recommended,
-    ...pluginStd({
-        ignores: pluginStd.resolveIgnoresFromGitignore()
-    }),
+    ...pluginStd(),
     {
-        plugins: {
-            "n":       pluginN,
-            "import":  pluginImport,
-            "promise": pluginPromise
-        },
-        files:   [ "**/*.js" ],
+        files: [ "**/*.js" ],
         languageOptions: {
-            ecmaVersion: 2021,
-            sourceType:  "commonjs",
+            ecmaVersion: 2025,
+            sourceType:  "module",
             globals: {
-                ...globals.node,
-                ...globals.commonjs
+                ...globals.node
             }
         },
         rules: {
